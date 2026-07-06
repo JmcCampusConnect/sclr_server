@@ -2,6 +2,7 @@ const StudentModel = require('../models/Student');
 const ApplicationModel = require('../models/Application');
 const StaffModel = require('../models/Staff');
 const AcademicModel = require('../models/Academic');
+const DepartmentModel = require('../models/Department');
 const DistributionModel = require('../models/Distribution');
 const bcrypt = require('bcryptjs')
 const { currentAcademicYear } = require('../utils/commonFunctions');
@@ -11,8 +12,6 @@ const { currentAcademicYear } = require('../utils/commonFunctions');
 // For registering using hashing password ( Testing Purpose )
 
 const registerUser = async (req, res) => {
-
-    // console.log(req.body)
 
     const { userId, userPassword } = req.body;
 
@@ -33,13 +32,32 @@ const registerUser = async (req, res) => {
 // -----------------------------------------------------------------------------------------------------------------
 
 // To check whether a register no is exists or not
-
+ 
 const checkRegisterNo = async (req, res) => {
 
     const { registerNo } = req.query;
 
     try {
-        const student = await StudentModel.findOne({ registerNo });
+        
+        if (!registerNo || typeof registerNo !== 'string') {
+            return res.status(400).json({ success: false, message: "Register number is not valid." });
+        }
+
+        const normalizedRegisterNo = registerNo.trim().toUpperCase();
+        const formatMatch = normalizedRegisterNo.match(/^(\d{2})([A-Z]{3})(\d{3})$/);
+
+        if (!formatMatch) {
+            return res.status(400).json({ success: false, message: "Register number is not valid." });
+        }
+
+        const departmentCode = formatMatch[2];
+        const departmentExists = await DepartmentModel.findOne({ department: departmentCode }).lean();
+
+        if (!departmentExists) {
+            return res.status(400).json({ success: false, message: "Register number is not valid." });
+        }
+
+        const student = await StudentModel.findOne({ registerNo: normalizedRegisterNo });
         if (student) { return res.json({ message: 'Already Applied' }) }
         else { return res.status(200).json({ success: true, message: "Allow to apply" }) }
     } catch (err) {
