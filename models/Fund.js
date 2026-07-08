@@ -5,9 +5,9 @@ const fundSchema = new mongoose.Schema({
     academicYear: { type: String, required: true, trim: true },
 
     // 1. Donor Identification
-    donorId: { type: String, required: true },
-    donorName: { type: String, required: true },
-    donorType: { type: String, required: true },
+    donorId: { type: String, required: true, trim: true },
+    donorName: { type: String, required: true, trim: true },
+    donorType: { type: String, required: true, trim: true },
 
     // 4. Donation Details
     generalAmt: { type: Number },

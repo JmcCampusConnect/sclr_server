@@ -7,6 +7,16 @@ const { currentAcademicYear } = require('../../utils/commonFunctions');
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
+const escapeRegex = (value = "") => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const getYearGroupFromSemester = (semester = "") => {
+    const normalized = String(semester || "").trim().toUpperCase();
+    if (["I", "II"].includes(normalized)) return "I";
+    if (["III", "IV"].includes(normalized)) return "II";
+    if (["V", "VI"].includes(normalized)) return "III";
+    return null;
+};
+
 // Fetch students for Admin Sclr Admisnistration
 
 const fetchStudents = async (req, res) => {
@@ -14,21 +24,122 @@ const fetchStudents = async (req, res) => {
     try {
 
         const currAcYear = await currentAcademicYear();
-        const allApplications = await ApplicationModel.find({ academicYear: currAcYear });
+        const {
+            applicationStatus,
+            sclrType,
+            tutorVerification,
+            courseType,
+            year,
+            gender,
+            stream,
+            specialCategories,
+            search,
+            page = 1,
+            limit = 20,
+        } = req.query;
+
+        const pageNumber = Math.max(1, parseInt(page, 10) || 1);
+        const pageSize = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
+        const skip = (pageNumber - 1) * pageSize;
+
+        const query = { academicYear: currAcYear };
+
+        if (applicationStatus && applicationStatus !== "all") {
+            query.applicationStatus = Number(applicationStatus);
+        }
+
+        if (sclrType && sclrType !== "all") {
+            query.sclrType = sclrType;
+        }
+
+        if (tutorVerification && tutorVerification !== "all") {
+            query.tutorVerification = Number(tutorVerification);
+        }
+
+        if (courseType && courseType !== "all") {
+            query.graduate = { $regex: `^${escapeRegex(courseType)}$`, $options: "i" };
+        }
+
+        if (year && year !== "all") {
+            const semestersByYear = {
+                I: ["I", "II"],
+                II: ["III", "IV"],
+                III: ["V", "VI"],
+            };
+            const semesters = semestersByYear[year] || [];
+            if (semesters.length > 0) {
+                query.semester = { $in: semesters };
+            }
+        }
+
+        const categoryFilters = [];
+        if (gender && gender !== "all") {
+            const normalizedGender = String(gender).trim().toLowerCase();
+            const categories = normalizedGender === "women"
+                ? ["Aided", "SFW"]
+                : ["Aided", "SFM"];
+            categoryFilters.push({ category: { $in: categories } });
+        }
+
+        if (stream && stream !== "all") {
+            categoryFilters.push({ category: stream });
+        }
+
+        if (categoryFilters.length === 1) {
+            Object.assign(query, categoryFilters[0]);
+        } else if (categoryFilters.length > 1) {
+            query.$and = categoryFilters;
+        }
+
+        if (specialCategories) {
+            const selectedCategories = String(specialCategories)
+                .split(",")
+                .map((value) => value.trim())
+                .filter(Boolean);
+
+            if (selectedCategories.length > 0) {
+                query.specialCategory = { $in: selectedCategories };
+            }
+        }
+
+        if (search && search.trim()) {
+            const normalizedSearch = search.trim();
+            const searchRegex = new RegExp(escapeRegex(normalizedSearch), "i");
+            query.$or = [
+                { name: searchRegex },
+                { registerNo: searchRegex },
+                { department: searchRegex },
+            ];
+        }
+
+        const totalItems = await ApplicationModel.countDocuments(query);
+        const applications = await ApplicationModel.find(query)
+            .sort({ applicationStatus: 1, createdAt: -1 })
+            .skip(skip)
+            .limit(pageSize)
+            .lean();
 
         const combinedData = await Promise.all(
-            allApplications.map(async (apln) => {
-                const student = await StudentModel.findOne({ registerNo: apln.registerNo });
-                const aplnData = apln.toObject();
-                const studentData = student ? student.toObject() : {};
+            applications.map(async (apln) => {
+                const student = await StudentModel.findOne({ registerNo: apln.registerNo }).lean();
                 return {
-                    ...aplnData, applicationId: aplnData._id,
-                    studentId: studentData._id, ...studentData
-                }
+                    ...apln,
+                    applicationId: apln._id,
+                    studentId: student?._id || null,
+                    ...(student || {}),
+                };
             })
-        )
+        );
 
-        return res.json({ data: combinedData });
+        return res.json({
+            data: combinedData,
+            pagination: {
+                page: pageNumber,
+                limit: pageSize,
+                totalItems,
+                totalPages: Math.ceil(totalItems / pageSize) || 1,
+            }
+        });
 
     } catch (error) {
         console.error("Error fetching students for admin application : ", error);

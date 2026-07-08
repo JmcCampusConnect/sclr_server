@@ -3,24 +3,24 @@ const mongoose = require('mongoose');
 const distributionSchema = new mongoose.Schema({
 
     // 1. Academic Information
-    academicYear: { type: String, required: true },
+    academicYear: { type: String, required: true, trim: true },
 
     // 2. Donor Details
-    donorId: { type: String, required: true },
-    donorName: { type: String, required: true },
-    donorType: { type: String, required: true },
+    donorId: { type: String, required: true, trim: true },
+    donorName: { type: String, required: true, trim: true },
+    donorType: { type: String, required: true, trim: true },
 
     // 3. Student Details
-    registerNo: { type: String, required: true },
-    name: { type: String, required: true },
-    department: { type: String, required: true },
-    category: { type: String, required: true },
-    graduate: { type: String, required: true },
-    semester: { type: String, required: true },
+    registerNo: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    department: { type: String, required: true, trim: true },
+    category: { type: String, required: true, trim: true },
+    graduate: { type: String, required: true, trim: true },
+    semester: { type: String, required: true, trim: true },
 
     // 4. Scholarship Details
-    sclrType: { type: String, required: true, enum: ['Fresher', 'Renewal'] },
-    amtType: { type: String, required: true, enum: ['generalBal', 'zakkathBal'] },
+    sclrType: { type: String, required: true, enum: ['Fresher', 'Renewal'], trim: true },
+    amtType: { type: String, required: true, enum: ['generalBal', 'zakkathBal'], trim: true },
 
     // 5. Distribution Details
     givenAmt: { type: Number, required: true, default: 0 },
