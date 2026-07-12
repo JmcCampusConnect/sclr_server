@@ -17,9 +17,6 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
-
-
-
 router.get('/fetchApplicationData', fetchApplicationData);
 router.post('/deleteApplication', deleteApplication);
 router.post('/updateApplication', upload.single("jamathLetter"), updateApplication);

@@ -43,6 +43,14 @@ const fetchApplicationData = async (req, res) => {
                 app.mobileNo = null;
                 app.aadharNo = null;
             }
+
+            const distributionCount = await DistributionModel.countDocuments({
+                registerNo: app.registerNo,
+                academicYear: academicYear
+            });
+            
+            app.hasDistribution = distributionCount > 0;
+            app.distributionCount = distributionCount;
         }
 
         return res.status(200).json({

@@ -22,7 +22,6 @@ const getYearGroupFromSemester = (semester = "") => {
 const fetchStudents = async (req, res) => {
 
     try {
-
         const currAcYear = await currentAcademicYear();
         const {
             applicationStatus,
@@ -34,13 +33,7 @@ const fetchStudents = async (req, res) => {
             stream,
             specialCategories,
             search,
-            page = 1,
-            limit = 20,
         } = req.query;
-
-        const pageNumber = Math.max(1, parseInt(page, 10) || 1);
-        const pageSize = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
-        const skip = (pageNumber - 1) * pageSize;
 
         const query = { academicYear: currAcYear };
 
@@ -112,11 +105,9 @@ const fetchStudents = async (req, res) => {
             ];
         }
 
-        const totalItems = await ApplicationModel.countDocuments(query);
+        // Fetch all applications without pagination
         const applications = await ApplicationModel.find(query)
             .sort({ applicationStatus: 1, createdAt: -1 })
-            .skip(skip)
-            .limit(pageSize)
             .lean();
 
         const combinedData = await Promise.all(
@@ -133,12 +124,7 @@ const fetchStudents = async (req, res) => {
 
         return res.json({
             data: combinedData,
-            pagination: {
-                page: pageNumber,
-                limit: pageSize,
-                totalItems,
-                totalPages: Math.ceil(totalItems / pageSize) || 1,
-            }
+            totalItems: combinedData.length,
         });
 
     } catch (error) {

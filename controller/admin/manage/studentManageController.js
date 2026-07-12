@@ -10,14 +10,14 @@ const { currentAcademicYear } = require('../../../utils/commonFunctions');
 const fetchStudentData = async (req, res) => {
 
     try {
-        
-        const { 
-            page = 1, 
-            limit = 100, 
-            search = '', 
-            category = 'All', 
-            department = 'All', 
-            semBased = 'All' 
+
+        const {
+            page = 1,
+            limit = 100,
+            search = '',
+            category = 'All',
+            department = 'All',
+            semBased = 'All'
         } = req.query;
 
         // Build filter object
@@ -43,8 +43,22 @@ const fetchStudentData = async (req, res) => {
             .limit(parseInt(limit))
             .skip((parseInt(page) - 1) * parseInt(limit));
 
+        // Get distribution counts for each student
+        const studentsWithDistribution = await Promise.all(
+            students.map(async (student) => {
+                const distributionCount = await DistributionModel.countDocuments({ 
+                    registerNo: student.registerNo 
+                });
+                return {
+                    ...student.toObject(),
+                    hasDistribution: distributionCount > 0,
+                    distributionCount: distributionCount
+                };
+            })
+        );
+
         return res.json({
-            students,
+            students: studentsWithDistribution,
             pagination: {
                 page: parseInt(page),
                 limit: parseInt(limit),
@@ -54,9 +68,9 @@ const fetchStudentData = async (req, res) => {
         });
     } catch (error) {
         console.error('Error fetching students:', error);
-        return res.status(500).json({ 
-            success: false, 
-            message: 'Server error while fetching students.' 
+        return res.status(500).json({
+            success: false,
+            message: 'Server error while fetching students.'
         });
     }
 };
@@ -66,13 +80,13 @@ const fetchStudentData = async (req, res) => {
 // Update student 
 
 const updateStudent = async (req, res) => {
-    
+
     const { registerNo } = req.params;
     const updateData = req.body;
 
     try {
         const { _id, __v, createdAt, updatedAt, ...cleanData } = updateData;
-        
+
         const oldRegisterNo = registerNo;
         const newRegisterNo = cleanData.registerNo;
         const isRegisterNoChanged = oldRegisterNo !== newRegisterNo;
@@ -151,8 +165,8 @@ const updateStudent = async (req, res) => {
 
         res.json({
             success: true,
-            message: isRegisterNoChanged 
-                ? 'Student and related records updated successfully' 
+            message: isRegisterNoChanged
+                ? 'Student and related records updated successfully'
                 : 'Student updated successfully',
             student: studentResult,
             updatedCounts: {
@@ -163,7 +177,7 @@ const updateStudent = async (req, res) => {
 
     } catch (err) {
         console.error('Error updating student:', err);
-        
+
         if (err.name === 'ValidationError') {
             const errors = Object.values(err.errors).map(e => e.message);
             return res.status(400).json({
@@ -189,6 +203,71 @@ const updateStudent = async (req, res) => {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
+// Delete student 
+
+const deleteStudent = async (req, res) => {
+
+    try {
+
+        const { registerNo } = req.params;
+
+        if (!registerNo) {
+            return res.status(400).json({
+                success: false,
+                message: "Register number is required"
+            });
+        }
+
+        // Check if student exists
+        const student = await StudentModel.findOne({ registerNo });
+        if (!student) {
+            return res.status(404).json({
+                success: false,
+                message: "Student not found"
+            });
+        }
+
+        // Check if student has distribution records
+        const distributionCount = await DistributionModel.countDocuments({ registerNo });
+        if (distributionCount > 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot delete student with distribution records",
+                distributionCount
+            });
+        }
+
+        // Get application count
+        const applicationCount = await ApplicationModel.countDocuments({ registerNo });
+
+        // Delete all related records
+        const [appDeletionResult, studentDeletionResult] = await Promise.all([
+            ApplicationModel.deleteMany({ registerNo }),
+            StudentModel.deleteOne({ registerNo })
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            message: `Student ${registerNo} deleted successfully`,
+            data: {
+                studentDeleted: studentDeletionResult.deletedCount > 0,
+                applicationsDeleted: appDeletionResult.deletedCount,
+                applicationCount: applicationCount
+            }
+        });
+
+    } catch (error) {
+        console.error("Error deleting student:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to delete student",
+            error: error.message
+        });
+    }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+
 // Quick save for specific fields (password, semBased, mobileNo, aadharNo)
 
 const quickSaveStudent = async (req, res) => {
@@ -200,13 +279,13 @@ const quickSaveStudent = async (req, res) => {
 
         const result = await StudentModel.findOneAndUpdate(
             { registerNo },
-            { 
-                $set: { 
-                    password, 
-                    isSemBased, 
-                    mobileNo, 
-                    aadharNo 
-                } 
+            {
+                $set: {
+                    password,
+                    isSemBased,
+                    mobileNo,
+                    aadharNo
+                }
             },
             { new: true, runValidators: true }
         );
@@ -233,4 +312,4 @@ const quickSaveStudent = async (req, res) => {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
-module.exports = { fetchStudentData, updateStudent, quickSaveStudent };
+module.exports = { fetchStudentData, updateStudent, quickSaveStudent, deleteStudent };

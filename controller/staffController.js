@@ -36,24 +36,51 @@ const getStudentCOE = async (req, res) => {
     try {
 
         const academicYear = await currentAcademicYear();
-        const filter = {
-            academicYear, semester: { $nin: ["I"] },
-            $or: [
-                { semesterMarkPercentage: -1 },
-                { semesterMarkPercentage: null },
-                { semesterMarkPercentage: "" },
-                { semesterMarkPercentage: { $exists: false } }
-            ]
+        
+        // Get ALL students for the academic year
+        const allStudents = await ApplicationModel.find({ academicYear });
+        
+        // Separate pending and completed
+        const pending = allStudents.filter(st => 
+            st.semesterMarkPercentage === -1 || 
+            st.semesterMarkPercentage === null || 
+            st.semesterMarkPercentage === "" || 
+            st.semesterMarkPercentage === undefined
+        );
+        
+        const completed = allStudents.filter(st => 
+            st.semesterMarkPercentage !== -1 && 
+            st.semesterMarkPercentage !== null && 
+            st.semesterMarkPercentage !== "" && 
+            st.semesterMarkPercentage !== undefined
+        );
+
+        // Sort both arrays by semester
+        const semesterOrder = {
+            I: 1, II: 2, III: 3,
+            IV: 4, V: 5, VI: 6
         };
-        const StuData = await ApplicationModel.find(filter);
-        const totalApplications = await ApplicationModel.countDocuments({ academicYear });
-        const pending = StuData.length
-        const completed = totalApplications - pending;
+        
+        const sortedPending = pending.sort(
+            (a, b) => (semesterOrder[a.semester] || 99) - (semesterOrder[b.semester] || 99)
+        );
+        
+        const sortedCompleted = completed.sort(
+            (a, b) => (semesterOrder[a.semester] || 99) - (semesterOrder[b.semester] || 99)
+        );
+
+        // Combine: pending first, then completed
+        const allStudentsData = [...sortedPending, ...sortedCompleted];
 
         return res.status(200).json({
-            data: StuData, success: true,
-            counts: { totalApplications, pending, completed },
-        })
+            data: allStudentsData,
+            success: true,
+            counts: {
+                totalApplications: allStudents.length,
+                pending: pending.length,
+                completed: completed.length,
+            },
+        });
 
     } catch (err) {
         console.error("Error fetching student data for COE : ", err);
@@ -61,9 +88,9 @@ const getStudentCOE = async (req, res) => {
             success: false,
             message: "Server error while fetching students",
             error: err.message,
-        })
+        });
     }
-}
+};
 
 // -------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -125,25 +152,30 @@ const getStudentClassAttendance = async (req, res) => {
         const ac_year = await currentAcademicYear();
         const staffData = await StaffModel.findOne({ staffId: userId });
 
+        // Get total count
         const totalCount = await ApplicationModel.countDocuments({
-            category: condition, academicYear: ac_year,
-        })
+            category: condition, 
+            academicYear: ac_year,
+        });
 
+        // Get counts for pending and completed
         const notMarkedCount = await ApplicationModel.countDocuments({
-            category: condition, academicYear: ac_year,
+            category: condition, 
+            academicYear: ac_year,
             classAttendancePercentage: -1,
         });
 
         const markedCount = totalCount - notMarkedCount;
 
-        const studentData = await ApplicationModel.find({
-            category: condition, academicYear: ac_year,
-            classAttendancePercentage: -1
+        // Get ALL students data (both pending and completed)
+        const allStudentData = await ApplicationModel.find({
+            category: condition, 
+            academicYear: ac_year,
         });
 
         res.status(200).json({
             staffData: staffData,
-            studentData: studentData,
+            studentData: allStudentData,
             counts: {
                 totalApplications: totalCount,
                 completed: markedCount,
@@ -152,7 +184,7 @@ const getStudentClassAttendance = async (req, res) => {
         })
 
     } catch (err) {
-        console.error("Error getting staff data and counts for class attendacne : ", err);
+        console.error("Error getting staff data and counts for class attendance : ", err);
         res.status(500).json({ message: "Error fetching attendance data" });
     }
 }
@@ -161,6 +193,7 @@ const getStudentClassAttendance = async (req, res) => {
 
 // Save attendance for class attendance ( JMCRAA, JMCRAS, JMCRAW )
 
+// Save attendance for class attendance ( JMCRAA, JMCRAS, JMCRAW )
 const saveClassAttendance = async (req, res) => {
 
     const { enteredData } = req.body;
@@ -180,7 +213,16 @@ const saveClassAttendance = async (req, res) => {
             ).exec()
         )
         await Promise.all(updatePromises);
-        res.status(200).json({ message: "Attendance updated successfully" });
+        
+        const studentIds = enteredData.map(stu => stu._id);
+        const updatedStudents = await ApplicationModel.find({
+            _id: { $in: studentIds }
+        });
+
+        res.status(200).json({ 
+            message: "Attendance updated successfully",
+            data: updatedStudents 
+        });
     } catch (error) {
         console.error('Error in saving class attendance : ', error);
         res.status(500).json({ message: "Error updating attendance" });
@@ -196,63 +238,64 @@ const getStudentDM = async (req, res) => {
     const { userId } = req.body;
     const ac_year = await currentAcademicYear();
 
-    let condition = {};
+    let baseCondition = {};
 
     switch (userId) {
 
         case "JMCDM":
-            condition = {
+            baseCondition = {
                 religion: "Muslim",
                 academicYear: ac_year,
-                deeniyathMoralAttendancePercentage: -1,
                 category: { $in: ["SFM", "Aided"] }
             };
             break;
 
         case "JMCDW":
-            condition = {
+            baseCondition = {
                 religion: "Muslim",
                 academicYear: ac_year,
-                deeniyathMoralAttendancePercentage: -1,
                 category: "SFW"
             };
             break;
 
         case "JMCMM":
-            condition = {
+            baseCondition = {
                 religion: { $ne: "Muslim" },
                 academicYear: ac_year,
-                deeniyathMoralAttendancePercentage: -1,
                 category: { $in: ["SFM", "Aided"] }
             };
             break;
 
         case "JMCMW":
-            condition = {
+            baseCondition = {
                 religion: { $ne: "Muslim" },
                 academicYear: ac_year,
-                deeniyathMoralAttendancePercentage: -1,
                 category: "SFW"
             };
             break;
 
-        default: condition = {};
+        default: baseCondition = {};
     }
 
     try {
 
-        const students = await ApplicationModel.find(condition);
+        // Get ALL students
+        const students = await ApplicationModel.find(baseCondition);
         const StaffData = await StaffModel.find({ staffId: userId })
 
-        const completedCount = await ApplicationModel.countDocuments({
-            ...condition, deeniyathMoralAttendancePercentage: { $ne: -1 }
-        });
-
+        // Count pending (percentage = -1)
         const pendingCount = await ApplicationModel.countDocuments({
-            ...condition, deeniyathMoralAttendancePercentage: -1
+            ...baseCondition, 
+            deeniyathMoralAttendancePercentage: -1
         });
 
-        const totalCount = completedCount + pendingCount;
+        // Count completed (percentage != -1)
+        const completedCount = await ApplicationModel.countDocuments({
+            ...baseCondition, 
+            deeniyathMoralAttendancePercentage: { $ne: -1 }
+        });
+
+        const totalCount = students.length;
 
         res.json({
             students: students,
@@ -343,30 +386,23 @@ const sclrStudents = async (req, res) => {
             });
         }
 
-        const pendingFilter = {
+        const allStudents = await StudentModel.find({
             registerNo: { $in: registerNos },
-            category: categoryFilter,
-            governmentScholarship: 0
-        };
-
-        const completeFilter = {
-            registerNo: { $in: registerNos },
-            category: categoryFilter,
-            governmentScholarship: { $in: [1, 2] }
-        };
-
-        const students = await StudentModel.find(pendingFilter, {
+            category: categoryFilter
+        }, {
             registerNo: 1, name: 1, category: 1, governmentScholarship: 1, department: 1
         }).lean();
 
-        const pending = students.length;
-        const complete = await StudentModel.countDocuments(completeFilter);
+        const pending = allStudents.filter(stu => stu.governmentScholarship === 0).length;
+
+        const complete = allStudents.filter(stu => stu.governmentScholarship === 1 || stu.governmentScholarship === 2).length;
 
         return res.status(200).json({
             success: true,
-            data: students,
-            total: students.length,
-            pending, complete
+            data: allStudents,
+            total: allStudents.length,
+            pending, 
+            complete
         });
 
     } catch (error) {
@@ -446,9 +482,9 @@ const tutorStudents = async (req, res) => {
 
         const studentRegNos = students.map(s => s.registerNo);
 
+        // Get ALL applications
         const applications = await ApplicationModel.find({
             yearOfAdmission: staff.batch,
-            tutorVerification: 0,
             department: staff.department,
             category: staff.category,
             academicYear: academicYear,
