@@ -2,11 +2,14 @@ const StudentModel = require('../../../models/Student');
 const ApplicationModel = require('../../../models/Application');
 const DistributionModel = require('../../../models/Distribution');
 const { currentAcademicYear } = require('../../../utils/commonFunctions');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
 // ----------------------------------------------------------------------------------------------------------------
 
 // Fetch applications for Application Management
-
+ 
 const fetchApplicationData = async (req, res) => {
 
     try {
@@ -18,13 +21,14 @@ const fetchApplicationData = async (req, res) => {
 
         const applications = await ApplicationModel.find({ academicYear }).select(`
             registerNo name department graduate yearOfAdmission semester category religion
-            semesterMarkPercentage semesterGrade semesterArrear
-            classAttendancePercentage classAttendanceRemark
-            deeniyathMoralAttendancePercentage deeniyathMoralRemark jamathLetter`)
-            .lean();
+            semesterMarkPercentage semesterGrade semesterArrear specialCategory
+            classAttendancePercentage classAttendanceRemark applicationStatus 
+            tutorVerification
+            deeniyathMoralAttendancePercentage deeniyathMoralRemark jamathLetter
+            tutorVerificationDetails
+        `).lean();
 
         for (const app of applications) {
-
             const student = await StudentModel.findOne({ registerNo: app.registerNo })
                 .select("section mobileNo aadharNo")
                 .lean();
@@ -44,6 +48,18 @@ const fetchApplicationData = async (req, res) => {
                 app.aadharNo = null;
             }
 
+            if (!app.tutorVerificationDetails) {
+                app.tutorVerificationDetails = {
+                    orphanOrSingleParent: false,
+                    hazrathOrMuaddin: false,
+                    eligibleForZakkath: false,
+                    needyButNotZakkath: false,
+                    remarks: '',
+                    verifiedBy: '',
+                    verifiedAt: ''
+                };
+            }
+
             const distributionCount = await DistributionModel.countDocuments({
                 registerNo: app.registerNo,
                 academicYear: academicYear
@@ -55,7 +71,8 @@ const fetchApplicationData = async (req, res) => {
 
         return res.status(200).json({
             message: "Applications fetched successfully",
-            count: applications.length, data: applications
+            count: applications.length, 
+            data: applications
         });
 
     } catch (error) {
@@ -100,16 +117,34 @@ const updateApplication = async (req, res) => {
 
         const { oldRegNo, applicationId } = req.body;
         const formData = req.body;
+        const file = req.file;
 
         if (!oldRegNo || !applicationId) {
             return res.status(400).json({ message: "Missing required identifiers" });
         }
 
+        if (formData.tutorVerificationDetails && typeof formData.tutorVerificationDetails === 'string') {
+            try {
+                formData.tutorVerificationDetails = JSON.parse(formData.tutorVerificationDetails);
+            } catch (parseError) {
+                console.warn('Unable to parse tutorVerificationDetails JSON:', parseError);
+            }
+        }
+
+        // Get the application first to check if it exists
+        const application = await ApplicationModel.findById(applicationId);
+        if (!application) {
+            return res.status(404).json({ message: "Application not found" });
+        }
+
+        // Parse numeric fields
         const numericFields = [
             "classAttendancePercentage",
             "deeniyathMoralAttendancePercentage",
             "semesterMarkPercentage",
-            "semesterArrear"
+            "semesterArrear",
+            "yearOfPassing",
+            "lastStudiedInstitutionPercentage"
         ];
 
         numericFields.forEach(field => {
@@ -118,110 +153,76 @@ const updateApplication = async (req, res) => {
             }
         });
 
-        /* ========= STUDENT (ONE) ========= */
-        const studentFields = [
-            "registerNo", "name", "department", "graduate",
-            "yearOfAdmission", "category", "religion",
-            "section", "mobileNo", "aadharNo"
-        ];
-
-        const studentUpdate = {};
-        studentFields.forEach(f => {
-            if (formData[f] !== undefined) studentUpdate[f] = formData[f];
-        });
-
-        await StudentModel.findOneAndUpdate(
-            { registerNo: oldRegNo },
-            { $set: studentUpdate },
-            { runValidators: true }
-        );
-
-        /* ========= APPLICATION (MANY – BASIC DETAILS) ========= */
-        const applicationBasicFields = [
-            "registerNo", "name", "department", "graduate",
-            "yearOfAdmission", "category", "religion"
-        ];
-
-        const applicationBasicUpdate = {};
-        applicationBasicFields.forEach(f => {
-            if (formData[f] !== undefined) applicationBasicUpdate[f] = formData[f];
-        });
-
-        await ApplicationModel.updateMany(
-            { registerNo: oldRegNo },
-            { $set: applicationBasicUpdate }
-        );
-
-        /* ========= APPLICATION (ONE – ACADEMIC DETAILS) ========= */
-        const applicationAcademicFields = [
+        /* ========= ONLY UPDATE THE SPECIFIC APPLICATION ========= */
+        const applicationFields = [
+            "semester", "specialCategory",
             "classAttendancePercentage", "classAttendanceRemark",
             "deeniyathMoralAttendancePercentage", "deeniyathMoralRemark",
-            "semesterArrear", "semesterGrade",
-            "semester", "semesterMarkPercentage"
+            "semesterMarkPercentage", "semesterArrear",
+            "tutorVerification", "applicationStatus",
+            "sclrType", "hasAppliedOtherScholarships",
+            "lastStudiedInstitution", "yearOfPassing",
+            "lastStudiedInstitutionPercentage"
         ];
 
-        const applicationAcademicUpdate = {};
-        applicationAcademicFields.forEach(f => {
-            if (formData[f] !== undefined) applicationAcademicUpdate[f] = formData[f];
+        const applicationUpdate = {};
+        applicationFields.forEach(f => {
+            if (formData[f] !== undefined) {
+                applicationUpdate[f] = formData[f];
+            }
         });
 
-        await ApplicationModel.findByIdAndUpdate(
-            applicationId,
-            { $set: applicationAcademicUpdate },
-            { runValidators: true }
-        );
-
-        /* ========= DISTRIBUTION (MANY) ========= */
-        const application = await ApplicationModel.findById(applicationId);
-
-        if (!application) {
-            return res.status(404).json({ message: "Application not found" });
+        // Handle tutor verification details if provided
+        if (formData.tutorVerificationDetails) {
+            applicationUpdate.tutorVerificationDetails = formData.tutorVerificationDetails;
         }
 
-        const distributionFields = [
-            "registerNo", "name", "department",
-            "category", "graduate", "semester"
-        ];
+        // Handle file upload
+        if (file) {
+            applicationUpdate.jamathLetter = file.filename;
+        }
 
-        const distributionUpdate = {};
-        distributionFields.forEach(f => {
-            if (formData[f] !== undefined) distributionUpdate[f] = formData[f];
-        });
-
-        await DistributionModel.updateMany(
-            {
-                registerNo: oldRegNo,
-                academicYear: application.academicYear,
-                createdAt: { $gte: application.createdAt }
-            },
-            { $set: distributionUpdate }
-        );
-
-        /* ========= FILE UPDATE (JAMATH LETTER) ========= */
-        if (req.file) {
-            const filePath = `zamathfiles\\${req.file.filename}`;
+        // Update only the specific application
+        if (Object.keys(applicationUpdate).length > 0) {
             await ApplicationModel.findByIdAndUpdate(
                 applicationId,
-                { $set: { jamathLetter: filePath } }
+                { $set: applicationUpdate },
+                { runValidators: true, new: true }
             );
         }
 
+        /* ========= UPDATE DISTRIBUTION SEMESTER IF CHANGED ========= */
+        if (formData.semester !== undefined && formData.semester !== application.semester) {
+            const currentAcademicYear = application.academicYear;
+            await DistributionModel.updateMany(
+                {
+                    registerNo: oldRegNo,
+                    academicYear: currentAcademicYear,
+                },
+                { $set: { semester: formData.semester } }
+            );
+        }
+
+        // Get the updated application
+        const updatedApplication = await ApplicationModel.findById(applicationId);
+
         return res.status(200).json({
-            message: "Student, Application & Distribution updated successfully"
+            message: "Application updated successfully",
+            updatedApplication: updatedApplication,
+            updatedFields: Object.keys(applicationUpdate)
         });
 
     } catch (error) {
-        console.error("Update Error:", error);
-
+        console.error("Error in updating application: ", error);
         if (error.code === 11000) {
             return res.status(409).json({
                 message: "Duplicate value error",
                 field: Object.keys(error.keyValue)[0]
             });
         }
-
         return res.status(500).json({
-            message: "Server error while updating data"
+            message: "Server error while updating data",
+            error: error.message
         });
     }
 };
