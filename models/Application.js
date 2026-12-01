@@ -42,6 +42,7 @@ const applicationSchema = new mongoose.Schema({
         }
     },
     semesterArrear: { type: Number, required: true, default: 0 },
+    sclr_test_score: { type: Number, default: null },
 
     // 6. Application Verification & Status
     tutorVerification: { type: Number, required: true, default: 0, enum: [0, 1] },

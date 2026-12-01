@@ -4,6 +4,7 @@ const DonorModel = require('../../models/Donor');
 const FundModel = require('../../models/Fund');
 const DistributionModel = require('../../models/Distribution');
 const { currentAcademicYear } = require('../../utils/commonFunctions');
+const XLSX = require('xlsx');
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -17,11 +18,104 @@ const getYearGroupFromSemester = (semester = "") => {
     return null;
 };
 
+const uploadSclrTestScores = async (req, res) => {
+
+    if (!req.file) {
+        return res.status(400).json({ message: 'Please upload an Excel file.' });
+    }
+
+    if (!/\.(xlsx|xls)$/i.test(req.file.originalname)) {
+        return res.status(400).json({ message: 'Please upload an .xlsx or .xls file.' });
+    }
+
+    let rows;
+    try {
+        const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+        if (!worksheet) {
+            return res.status(400).json({ message: 'The Excel file has no worksheets.' });
+        }
+        rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: null, blankrows: false });
+    } catch (error) {
+        return res.status(400).json({ message: 'The uploaded file is not a valid Excel workbook.' });
+    }
+
+    if (rows.length < 2) {
+        return res.status(400).json({ message: 'The Excel file has no score rows.' });
+    }
+
+    const headers = rows[0].map((header) => String(header ?? '').trim().toLowerCase());
+    const registerNoIndex = headers.findIndex((header) => ['regno', 'registerno'].includes(header));
+    const scoreIndex = headers.indexOf('sclr_test_score');
+
+    if (registerNoIndex === -1 || scoreIndex === -1) {
+        return res.status(400).json({
+            message: 'The Excel file must include registerNo (or regno) and sclr_test_score columns.'
+        });
+    }
+
+    const scores = [];
+    const seenRegisterNos = new Set();
+    for (let index = 1; index < rows.length; index += 1) {
+        const row = rows[index];
+        const registerNo = String(row[registerNoIndex] ?? '').trim().toUpperCase();
+        const rawScore = row[scoreIndex];
+        const score = typeof rawScore === 'number'
+            ? rawScore
+            : rawScore === null || rawScore === undefined || String(rawScore).trim() === ''
+                ? NaN
+                : Number(String(rawScore).trim());
+
+        if (!registerNo || !Number.isFinite(score)) {
+            return res.status(400).json({
+                message: `Invalid registration number or score on Excel row ${index + 1}.`
+            });
+        }
+
+        if (seenRegisterNos.has(registerNo)) {
+            return res.status(400).json({
+                message: `Duplicate registration number ${registerNo} on Excel row ${index + 1}.`
+            });
+        }
+
+        seenRegisterNos.add(registerNo);
+        scores.push({ registerNo, score });
+    }
+
+    try {
+        const academicYear = await currentAcademicYear();
+        if (!academicYear) {
+            return res.status(409).json({ message: 'Active academic year not found.' });
+        }
+
+        const result = await ApplicationModel.bulkWrite(
+            scores.map(({ registerNo, score }) => ({
+                updateMany: {
+                    filter: { registerNo, academicYear, applicationStatus: 0 },
+                    update: { $set: { sclr_test_score: score } },
+                    upsert: false
+                }
+            }))
+        );
+
+        return res.status(200).json({
+            message: 'SCLR test scores uploaded successfully.',
+            rowsProcessed: scores.length,
+            matchedApplications: result.matchedCount,
+            updatedApplications: result.modifiedCount
+        });
+    } catch (error) {
+        console.error('Error uploading SCLR test scores:', error);
+        return res.status(500).json({ message: 'Server error while updating SCLR test scores.' });
+    }
+};
+
 // Fetch students for Admin Sclr Admisnistration
 
 const fetchStudents = async (req, res) => {
 
     try {
+        
         const currAcYear = await currentAcademicYear();
         const {
             applicationStatus,
@@ -377,4 +471,4 @@ const quickRejectApplications = async (req, res) => {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 
-module.exports = { fetchStudents, fetchDonors, sclrDistributions, rejectApplications, quickRejection, quickRejectApplications }
+module.exports = { fetchStudents, fetchDonors, sclrDistributions, rejectApplications, quickRejection, quickRejectApplications, uploadSclrTestScores }

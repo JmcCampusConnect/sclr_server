@@ -270,7 +270,6 @@ const fetchStudentData = async (req, res) => {
 
 // Application save through register application menu
 
-// Application save through register application menu
 const registerApplication = async (req, res) => {
 
     let savedStudent;
@@ -347,7 +346,8 @@ const registerApplication = async (req, res) => {
         const studentBasicDetails = new StudentModel(formData);
         const studentOtherDetails = new ApplicationModel({ 
             ...formData, 
-            academicYear 
+            academicYear,
+            sclr_test_score: null
         });
         
         savedStudent = await studentBasicDetails.save();
@@ -440,7 +440,8 @@ const loginApplication = async (req, res) => {
 
         const studentApplicationDetails = new ApplicationModel({ 
             ...formData, 
-            academicYear: currAcademicYear 
+            academicYear: currAcademicYear,
+            sclr_test_score: null
         });
         await studentApplicationDetails.save();
 

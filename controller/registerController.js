@@ -15,7 +15,11 @@ const registerApplicationSave = async (req, res) => {
         const formData = { ...req.body };
         if (req.file) { formData.jamathLetter = req.file.path }
         const studentBasicDetails = new StudentModel(formData);
-        const studentOtherDetails = new ApplicationModel({ ...formData, academicYear });
+        const studentOtherDetails = new ApplicationModel({
+            ...formData,
+            academicYear,
+            sclr_test_score: null
+        });
         savedStudent = await studentBasicDetails.save();
         await studentOtherDetails.save();
         return res.status(201).json({ status: 201, message: 'Application registered successfully' });
