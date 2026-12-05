@@ -124,6 +124,7 @@ const fetchStudents = async (req, res) => {
             courseType,
             year,
             gender,
+            religion,
             stream,
             specialCategories,
             search,
@@ -156,6 +157,14 @@ const fetchStudents = async (req, res) => {
             const semesters = semestersByYear[year] || [];
             if (semesters.length > 0) {
                 query.semester = { $in: semesters };
+            }
+        }
+
+        if (religion && religion !== "all") {
+            if (String(religion).trim() === "Muslims") {
+                query.religion = { $regex: "^Muslim$", $options: "i" };
+            } else if (String(religion).trim() === "Non-Muslims") {
+                query.religion = { $not: /^Muslim$/i };
             }
         }
 
